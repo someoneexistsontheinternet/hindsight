@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PLUGIN_ROOT = Path(os.environ.get("PLUGIN_ROOT") or Path(__file__).resolve().parent)
@@ -54,6 +55,10 @@ def _write_json(path: Path, data) -> None:
 
 
 def _is_allowed_memory_write(raw_path: str, allowed_root: str) -> bool:
+    """Strict write allowlist for the Hindsight agy -p investigator:
+    - Global user profile: ~/.gemini/config/AGENTS.md, GEMINI.md, or rules/*.md
+    - Local per-project memory: <git_root>/.agents/rules/*.md (keeps committed AGENTS.md untouched!)
+    """
     if not raw_path:
         return False
     try:
@@ -75,13 +80,11 @@ def _is_allowed_memory_write(raw_path: str, allowed_root: str) -> bool:
     except ValueError:
         pass
 
-    # 2. Workspace memory under allowed_root
+    # 2. Local per-project memory under <allowed_root>/.agents/rules/*.md
     if allowed_root:
         try:
             root = Path(allowed_root).resolve()
             rel = resolved.relative_to(root)
-            if resolved.name in ("AGENTS.md", "GEMINI.md"):
-                return True
             if (
                 len(rel.parts) == 3
                 and rel.parts[0] == ".agents"
@@ -121,8 +124,8 @@ def _handle_pre_tool_use(payload: dict) -> dict:
         return {
             "decision": "deny",
             "reason": (
-                f"Hindsight investigator is restricted to editing AGENTS.md, GEMINI.md, "
-                f"or .agents/rules/*.md (blocked write to {target!r})."
+                "Hindsight investigator may only write to <git_root>/.agents/rules/hindsight.md "
+                f"(or .agents/rules/*.md) and ~/.gemini/config/AGENTS.md (blocked write to {target!r})."
             ),
         }
 
@@ -151,6 +154,67 @@ def _spawn_worker(payload: dict) -> None:
         start_new_session=True,
         env=env,
     )
+
+
+def _check_new_checkpoint(payload: dict) -> None:
+    """Detect any new compaction CHECKPOINT step written to transcript.jsonl."""
+    tp = payload.get("transcriptPath") or ""
+    conv_id = payload.get("conversationId") or "unknown"
+    if not tp:
+        return
+    p = Path(tp)
+    if not p.is_file():
+        return
+    try:
+        # Read tail efficiently (checkpoints are near the end of the file)
+        size = p.stat().st_size
+        with p.open("rb") as f:
+            if size > 262_144:
+                f.seek(size - 262_144)
+                f.readline()  # align to newline
+            chunk = f.read().decode("utf-8", errors="replace")
+        latest_idx = -1
+        latest_content = ""
+        for line in chunk.splitlines():
+            if '"CHECKPOINT"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if obj.get("type") == "CHECKPOINT":
+                idx = int(obj.get("step_index", -1))
+                if idx > latest_idx:
+                    latest_idx = idx
+                    latest_content = str(obj.get("content", ""))
+        if latest_idx < 0:
+            return
+
+        cp_file = PLUGIN_DATA / "seen_checkpoints.json"
+        seen_cp = _read_json(cp_file, {})
+        prev = int(seen_cp.get(conv_id, -1))
+        if latest_idx > prev:
+            seen_cp[conv_id] = latest_idx
+            if len(seen_cp) > 200:
+                seen_cp = dict(list(seen_cp.items())[-100:])
+            _write_json(cp_file, seen_cp)
+            cp_payload = dict(payload)
+            cp_payload["hookEventName"] = "CompactionCheckpoint"
+            cp_payload["checkpointStepIdx"] = latest_idx
+            cp_payload["checkpointContent"] = latest_content[:12000]
+            _spawn_worker(cp_payload)
+    except Exception:
+        pass
+
+
+def _mark_turn_state(conv_id: str, turn_active: bool) -> None:
+    act_file = PLUGIN_DATA / "activity" / f"{conv_id}.json"
+    state = _read_json(act_file, {})
+    if not state and not turn_active:
+        return
+    state["turn_active"] = turn_active
+    state["last_activity_ts"] = time.time()
+    _write_json(act_file, state)
 
 
 def main() -> None:
@@ -200,8 +264,10 @@ def main() -> None:
         print("{}")
         return
 
-    # 2. Stop: catch USER_CANCELED / ERROR / MAX_INVOCATIONS, or NO_TOOL_CALL when awaiting turn end
+    # 2. Stop: check for compaction checkpoint, mark turn idle, catch USER_CANCELED/ERROR, or awaited turn end
     if event == "Stop":
+        _mark_turn_state(conv_id, False)
+        _check_new_checkpoint(payload)
         reason = str(payload.get("terminationReason", "")).upper()
         awaiting = _read_json(PLUGIN_DATA / "awaiting_convs.json", {})
         if reason in ("USER_CANCELED", "ERROR", "MAX_INVOCATIONS"):
@@ -211,8 +277,9 @@ def main() -> None:
         print("{}")
         return
 
-    # 3. PreInvocation: dedup per new user prompt + deliver any pending toast
+    # 3. PreInvocation: check checkpoint, deliver pending toast, dedup new user prompt
     if event == "PreInvocation":
+        _check_new_checkpoint(payload)
         out: dict = {}
 
         toast_file = PLUGIN_DATA / "toasts.json"
@@ -238,6 +305,7 @@ def main() -> None:
 
         user_input = str(payload.get("lastUserInput", "")).strip()
         if user_input:
+            _mark_turn_state(conv_id, True)
             seen_file = PLUGIN_DATA / "seen.json"
             seen = _read_json(seen_file, {})
             h = hashlib.sha256(user_input.encode("utf-8")).hexdigest()[:16]

@@ -181,23 +181,43 @@ def investigate_incident(
     incident: IncidentRecord,
     payload: HookEventPayload,
     from_monitoring: bool = False,
+    investigation_mode: str = "standard",
 ) -> InvestigationResult:
-    """Deep pass (gemini-4-neon): autopsy the full context and curate AGENTS.md."""
+    """Deep pass (gemini-4-neon): autopsy the full context and curate hindsight.md / global AGENTS.md."""
     transcript_text = _format_transcript(incident.transcript_arc, max_chars=24_000)
     files_text = _format_instruction_files(payload.instructionFiles)
     manifests_text = ", ".join(payload.manifests) if payload.manifests else "(unknown)"
     diff_text = payload.gitDiff[:6000] if payload.gitDiff else "(no git diff captured)"
 
-    mode_note = (
-        "This incident was MONITORED across multiple turns and the user now appears satisfied or moved on. "
-        "Synthesize the FULL failure -> debugging -> working resolution arc. "
-        "Return APPLY_EDIT if there is a durable, reusable lesson; otherwise return NO_CHANGE (do NOT return MONITOR again unless the issue is blatantly still broken)."
-        if from_monitoring
-        else "This incident was JUST triggered. FIRST decide whether a concrete resolution/rule is already known "
-        "(e.g., user explicitly stated the fix/constraint, OR this is a positive praise signal for something that worked well). "
-        "If the user is frustrated/stuck or aborted mid-run and NO verified fix exists yet, return decision='MONITOR' "
-        "with a crisp what_went_wrong_or_right and waiting_for—do NOT hallucinate a premature rule!"
-    )
+    if investigation_mode == "compaction_321":
+        mode_note = (
+            "COMPACTION 3/2/1 REFLECTION: Review the compacted stretch using the 3/2/1 framework: "
+            "(3) three things the agent did well, (2) two things that didn't go as expected, "
+            "(1) ONE concrete thing to improve/do moving forward. Summarize the 3/2/1 briefly in root_cause, "
+            "and save ONLY that 1 actionable improvement into the target memory file."
+        )
+    elif investigation_mode == "idle_unresolved_or_resolve":
+        mode_note = (
+            "IDLE TIMEOUT WITH OPEN INCIDENT: The conversation went idle. Check the full transcript: "
+            "if a resolution emerged in later turns, graduate the rule into Project Learnings / User Profile; "
+            "if STILL unresolved, record what the user heavily disliked under '## Unresolved User Frustrations' "
+            "(project) or '## Open Questions About User' (global) so future sessions avoid repeating it."
+        )
+    elif investigation_mode == "idle_profile":
+        mode_note = (
+            "IDLE PREFERENCE PROFILING: Infer durable user preferences (global ~/.gemini/config/AGENTS.md) "
+            "or project learnings (.agents/rules/hindsight.md) from this conversation. Return NO_CHANGE if routine."
+        )
+    elif from_monitoring:
+        mode_note = (
+            "This incident was MONITORED across multiple turns and now appears resolved. "
+            "Synthesize the FULL failure -> debugging -> working resolution arc into Project Learnings / User Profile."
+        )
+    else:
+        mode_note = (
+            "This incident was JUST triggered. If a concrete resolution/rule is already stated (or positive praise), "
+            "return APPLY_EDIT. If unresolved, return MONITOR."
+        )
 
     prompt = f"""You are Hindsight, a deep engineering autopsy and memory curator powered by Gemini 4.
 Your job is to investigate why a user became frustrated, corrected the coding agent, aborted mid-run, OR expressed strong satisfaction with an approach, and—when a durable lesson is confirmed—curate rich, evidence-backed Markdown directly into the right instruction file (`AGENTS.md`, `GEMINI.md`, `.agents/rules/<slug>.md`, or `~/.gemini/config/AGENTS.md`).
@@ -224,14 +244,10 @@ Your job is to investigate why a user became frustrated, corrected the coding ag
 
 === TARGET FILE SELECTION RULES ("THE RIGHT PLACE") ===
 Choose target_scope and target_path carefully:
-1. "user" -> "~/.gemini/config/AGENTS.md" (or "~/.gemini/config/GEMINI.md" if that already exists): ONLY for cross-project personal preferences, style habits, or universal safety boundaries (e.g., never `git push` without asking, preferred coding style everywhere).
-2. "project" -> "AGENTS.md" (relative to git_root; or "GEMINI.md" if the repo ALREADY uses GEMINI.md instead of AGENTS.md): repo-wide tooling, build/test commands, architecture invariants, environment quirks.
-3. "subdir" -> "<subdir>/AGENTS.md" (relative to git_root): monorepo subpackage-specific conventions when cwd is inside a distinct subpackage.
-4. "rule" -> ".agents/rules/<kebab-slug>.md" (relative to git_root): when an AGENTS.md file is approaching {MAX_FILE_BYTES} bytes OR the lesson is a heavy domain-specific runbook. If targeting `.agents/rules/<slug>.md`, start the file with valid Antigravity YAML frontmatter:
-   ---
-   trigger: model_decision
-   description: <one sentence describing when the agent should load this rule>
-   ---
+1. "user" -> "~/.gemini/config/AGENTS.md": Cross-project user profile, personal habits, global tooling mandates, open questions about the user.
+   Use two top-level sections: `## Open Questions About User` and `## User Profile`.
+2. "rule" -> ".agents/rules/hindsight.md" (local, git-excluded per-project memory — start with YAML frontmatter `trigger: always_on` and `description`): Project-specific frustrations, quirks, commands, and learnings (do NOT modify committed repo `AGENTS.md`).
+   Use two top-level sections: `## Unresolved User Frustrations` and `## Project Learnings`.
 
 === MARKDOWN CURATION & DETAIL REQUIREMENTS (CRITICAL) ===
 When decision == "APPLY_EDIT":

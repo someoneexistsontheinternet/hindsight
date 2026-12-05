@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 class TranscriptItem(BaseModel):
     step_index: int = 0
-    role: str = "user"  # user | model | tool | system
+    role: str = "user"  # user | model | tool | system | checkpoint
     text: str = ""
     tool_name: Optional[str] = None
     error: Optional[str] = None
@@ -14,13 +14,13 @@ class TranscriptItem(BaseModel):
 
 
 class InstructionFile(BaseModel):
-    path: str  # relative to git_root (e.g. "AGENTS.md", "frontend/AGENTS.md", ".agents/rules/x.md") or "~/.gemini/config/AGENTS.md"
-    scope: Literal["project", "subdir", "rule", "user"] = "project"
+    path: str  # e.g. ".agents/rules/hindsight.md", "AGENTS.md", "~/.gemini/config/AGENTS.md"
+    scope: Literal["project", "subdir", "rule", "user"] = "rule"
     content: str = ""
 
 
 class HookEventPayload(BaseModel):
-    hookEventName: Literal["PreInvocation", "Stop"]
+    hookEventName: Literal["PreInvocation", "Stop", "IdleTimeout", "CompactionCheckpoint"]
     conversationId: str
     workspacePath: str = ""
     gitRoot: str = ""
@@ -28,6 +28,9 @@ class HookEventPayload(BaseModel):
     lastUserInput: str = ""
     terminationReason: str = ""
     error: str = ""
+    checkpointContent: str = ""
+    checkpointStepIdx: int = 0
+    monitorCheckInterval: int = 5
     transcriptTail: list[TranscriptItem] = Field(default_factory=list)
     toolErrors: list[dict] = Field(default_factory=list)
     gitDiff: str = ""
@@ -63,13 +66,13 @@ class MonitoringCheck(BaseModel):
 
 class InvestigationResult(BaseModel):
     decision: Literal["APPLY_EDIT", "MONITOR", "NO_CHANGE"]
-    valence: Literal["negative", "positive"] = "negative"
+    valence: Literal["negative", "positive", "neutral"] = "negative"
     headline: str
     what_went_wrong_or_right: str
     root_cause: str = ""
     waiting_for: str = ""
-    target_scope: Literal["project", "subdir", "rule", "user"] = "project"
-    target_path: str = "AGENTS.md"
+    target_scope: Literal["project", "subdir", "rule", "user"] = "rule"
+    target_path: str = ".agents/rules/hindsight.md"
     target_rationale: str = ""
     main_rule_title: str = ""
     change_summary: str = ""
@@ -114,7 +117,7 @@ class IncidentRecord(BaseModel):
         "NO_CHANGE",
         "ERROR",
     ]
-    valence: Literal["negative", "positive"] = "negative"
+    valence: Literal["negative", "positive", "neutral"] = "negative"
     trigger_kind: str
     trigger_text: str
     headline: str = ""
@@ -136,7 +139,7 @@ class IncidentRecord(BaseModel):
 
 
 class LocalFileEdit(BaseModel):
-    target_scope: str = "project"
+    target_scope: str = "rule"
     target_path: str
     before_content: str = ""
     after_content: str = ""
@@ -159,8 +162,10 @@ class DemoStepRequest(BaseModel):
     userMessage: str = ""
     agentReply: str = ""
     toolSummary: str = ""
-    hookEventName: Literal["PreInvocation", "Stop"] = "PreInvocation"
+    hookEventName: Literal["PreInvocation", "Stop", "IdleTimeout", "CompactionCheckpoint"] = "PreInvocation"
     terminationReason: str = ""
+    checkpointContent: str = ""
+    monitorCheckInterval: int = 1
     gitDiff: str = ""
     workspacePath: str = "/demo/payments-api"
     gitRoot: str = "/demo/payments-api"
