@@ -7,6 +7,7 @@ investigation & memory-file curation directly to a write-constrained `agy -p` ag
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -381,6 +382,9 @@ def _run_local_agy_investigator(
         agy_bin,
         "-p",
         prompt,
+        "--add-dir",
+        str(Path.home() / ".gemini" / "config"),
+        "--dangerously-skip-permissions",
         "--model",
         model,
         "--output-format",
@@ -576,6 +580,23 @@ def main() -> None:
     server_url = cfg["serverUrl"].rstrip("/")
     conv_id = payload.get("conversationId", "unknown")
     hook_event = payload.get("hookEventName", "PreInvocation")
+
+    # Serialize per-conversation worker invocations to prevent duplicate incidents on rapid turns
+    lock_dir = PLUGIN_DATA / "locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_fh = (lock_dir / f"{conv_id}.lock").open("w", encoding="utf-8")
+    try:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        _process_event(payload, cfg, server_url, conv_id, hook_event)
+    finally:
+        try:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            lock_fh.close()
+        except Exception:
+            pass
+
+
+def _process_event(payload: dict, cfg: dict, server_url: str, conv_id: str, hook_event: str) -> None:
 
     ws_list = payload.get("workspacePaths") or []
     cwd_str = payload.get("cwd") or (ws_list[0] if ws_list else "")
