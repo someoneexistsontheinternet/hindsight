@@ -16,6 +16,28 @@ PLUGIN_DATA = Path(
     or (Path.home() / ".gemini" / "antigravity" / "plugin_data" / "hindsight")
 )
 
+READ_ONLY_TOOLS = {
+    "read_file",
+    "view_file",
+    "view_file_outline",
+    "view_code_item",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "grep",
+    "glob",
+    "code_search",
+    "search_files",
+}
+
+WRITE_TOOLS = {
+    "write_file",
+    "edit_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+}
+
 
 def _read_json(path: Path, default):
     try:
@@ -29,6 +51,85 @@ def _write_json(path: Path, data) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
     tmp.replace(path)
+
+
+def _is_allowed_memory_write(raw_path: str, allowed_root: str) -> bool:
+    if not raw_path:
+        return False
+    try:
+        expanded = Path(os.path.expanduser(raw_path))
+        if not expanded.is_absolute() and allowed_root:
+            expanded = Path(allowed_root) / expanded
+        resolved = expanded.resolve()
+    except Exception:
+        return False
+
+    # 1. Global user memory under ~/.gemini/config/
+    home_cfg = (Path.home() / ".gemini" / "config").resolve()
+    try:
+        rel_home = resolved.relative_to(home_cfg)
+        if rel_home.as_posix() in ("AGENTS.md", "GEMINI.md"):
+            return True
+        if len(rel_home.parts) == 2 and rel_home.parts[0] == "rules" and rel_home.suffix == ".md":
+            return True
+    except ValueError:
+        pass
+
+    # 2. Workspace memory under allowed_root
+    if allowed_root:
+        try:
+            root = Path(allowed_root).resolve()
+            rel = resolved.relative_to(root)
+            if resolved.name in ("AGENTS.md", "GEMINI.md"):
+                return True
+            if (
+                len(rel.parts) == 3
+                and rel.parts[0] == ".agents"
+                and rel.parts[1] == "rules"
+                and resolved.suffix == ".md"
+            ):
+                return True
+        except ValueError:
+            pass
+
+    return False
+
+
+def _handle_pre_tool_use(payload: dict) -> dict:
+    # Normal user sessions: delegate untouched to default policy
+    if os.environ.get("HINDSIGHT_WRITE_GUARD") != "1":
+        return {"decision": "allow"}
+
+    tc = payload.get("toolCall") or {}
+    name = str(tc.get("name", ""))
+    args = tc.get("args") or {}
+    allowed_root = os.environ.get("HINDSIGHT_ALLOWED_ROOT") or payload.get("cwd") or ""
+
+    if name in READ_ONLY_TOOLS:
+        return {"decision": "auto_approve"}
+
+    if name in WRITE_TOOLS:
+        target = (
+            args.get("Path")
+            or args.get("TargetFile")
+            or args.get("path")
+            or args.get("file_path")
+            or ""
+        )
+        if _is_allowed_memory_write(str(target), allowed_root):
+            return {"decision": "auto_approve"}
+        return {
+            "decision": "deny",
+            "reason": (
+                f"Hindsight investigator is restricted to editing AGENTS.md, GEMINI.md, "
+                f"or .agents/rules/*.md (blocked write to {target!r})."
+            ),
+        }
+
+    return {
+        "decision": "deny",
+        "reason": f"Hindsight investigator only allows read tools and memory-file edits (blocked {name!r}).",
+    }
 
 
 def _spawn_worker(payload: dict) -> None:
@@ -66,6 +167,16 @@ def main() -> None:
     event = payload.get("hookEventName", "")
     conv_id = payload.get("conversationId", "unknown")
 
+    # Always enforce PreToolUse guard (even when HINDSIGHT_DISABLED=1)
+    if event == "PreToolUse":
+        print(json.dumps(_handle_pre_tool_use(payload)))
+        return
+
+    # Prevent recursive Hindsight triggering inside our own background agy -p investigator
+    if os.environ.get("HINDSIGHT_DISABLED") == "1":
+        print("{}")
+        return
+
     # 1. PostToolUse: purely local ring buffer for consecutive tool errors (0ms, no network)
     if event == "PostToolUse":
         err = payload.get("error") or ""
@@ -84,16 +195,18 @@ def main() -> None:
             errs[conv_id] = conv_errs[-10:]
             _write_json(err_file, errs)
         elif conv_errs:
-            # Reset consecutive error streak on clean tool success
             errs[conv_id] = []
             _write_json(err_file, errs)
         print("{}")
         return
 
-    # 2. Stop: catch USER_CANCELED / ERROR / MAX_INVOCATIONS
+    # 2. Stop: catch USER_CANCELED / ERROR / MAX_INVOCATIONS, or NO_TOOL_CALL when awaiting turn end
     if event == "Stop":
         reason = str(payload.get("terminationReason", "")).upper()
+        awaiting = _read_json(PLUGIN_DATA / "awaiting_convs.json", {})
         if reason in ("USER_CANCELED", "ERROR", "MAX_INVOCATIONS"):
+            _spawn_worker(payload)
+        elif reason == "NO_TOOL_CALL" and conv_id in awaiting:
             _spawn_worker(payload)
         print("{}")
         return
@@ -102,7 +215,6 @@ def main() -> None:
     if event == "PreInvocation":
         out: dict = {}
 
-        # Surface any pending toast from a completed background memory update
         toast_file = PLUGIN_DATA / "toasts.json"
         toasts = _read_json(toast_file, [])
         if toasts:
@@ -131,7 +243,6 @@ def main() -> None:
             h = hashlib.sha256(user_input.encode("utf-8")).hexdigest()[:16]
             if seen.get(conv_id) != h:
                 seen[conv_id] = h
-                # Trim map so it never grows unbounded
                 if len(seen) > 200:
                     seen = dict(list(seen.items())[-100:])
                 _write_json(seen_file, seen)

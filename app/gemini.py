@@ -127,6 +127,10 @@ Analyze the user's latest message in context and decide whether it signals:
 
 Set trigger_investigation=true ONLY for "frustrated", "corrective", or specific "positive_praise".
 Set valence="negative" for frustrated/corrective, "positive" for positive_praise, "neutral" otherwise.
+Set resolution_present=true ONLY if:
+- This is "positive_praise" (what worked is already visible), OR
+- The user ALREADY stated the concrete fix, alternative tool, or clear rule to follow (e.g., "never use conda, install and use uv instead" or "always run uv run pytest").
+Set resolution_present=false if the user is merely complaining, ranting, or reporting that something is broken WITHOUT yet stating or confirming what should be done instead (e.g., "wtf conda sucks and always breaks", "this is still broken, figure out why"). When resolution_present=false, populate waiting_for with what resolution signal we should monitor for.
 
 Recent context:
 {recent}{tool_err_note}
@@ -160,10 +164,11 @@ Latest user message:
 {payload.lastUserInput}
 
 Classify the current state:
-- "resolved_satisfied": User confirms the fix worked, expresses relief/satisfaction, or accepts the solution ("nice works now", "perfect", "tests pass, great", "awesome").
+- "resolved_satisfied": User confirms the fix ALREADY worked, expresses relief/satisfaction, or accepts the completed solution ("nice works now", "perfect", "tests pass, great", "awesome").
 - "resolved_moved_on": User clearly moved on to an unrelated new task without lingering complaints about the open issue.
-- "still_frustrated": User is still angry, hitting the same error, or saying the fix failed.
-- "debugging_in_progress": User is actively giving hints, logs, or follow-up instructions to keep debugging the open issue.
+- "fix_directed_pending_verification": User has NOW explicitly revealed/stated the concrete preferred fix, tool, or rule to resolve the open issue (e.g. "just delete conda and use uv instead", "use --pool=forks from now on") and the agent is about to execute it on this turn.
+- "still_frustrated": User is still ranting, angry, hitting the same error, or complaining about the problem WITHOUT giving a concrete resolution yet.
+- "debugging_in_progress": User is actively giving logs or exploratory hints to keep investigating, without a confirmed fix yet.
 """
 
     result, _used = _generate_structured(

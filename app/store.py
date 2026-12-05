@@ -123,7 +123,7 @@ class HindsightStore:
             row = conn.execute(
                 """
                 SELECT data_json FROM incidents
-                WHERE conversation_id = ? AND status IN ('MONITORING', 'INVESTIGATING')
+                WHERE conversation_id = ? AND status IN ('MONITORING', 'AWAITING_TURN_END', 'INVESTIGATING')
                 ORDER BY updated_at DESC LIMIT 1
                 """,
                 (conversation_id,),

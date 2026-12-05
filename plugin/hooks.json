@@ -1,6 +1,18 @@
 {
   "hindsight-memory": {
     "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./run-hook.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreInvocation": [
       {
         "type": "command",

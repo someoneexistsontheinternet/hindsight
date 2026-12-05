@@ -34,19 +34,28 @@ class HookEventPayload(BaseModel):
     manifests: list[str] = Field(default_factory=list)
     instructionFiles: list[InstructionFile] = Field(default_factory=list)
     source: str = "agy-cli"  # agy-cli | antigravity-app | simulator
+    mode: Literal["local_agy", "cloud_neon"] = "cloud_neon"
 
 
 class TurnClassification(BaseModel):
     signal: Literal["frustrated", "corrective", "positive_praise", "neutral", "casual_profanity_neutral"]
     trigger_investigation: bool
     valence: Literal["negative", "positive", "neutral"]
+    resolution_present: bool = False
     confidence: float = Field(ge=0.0, le=1.0)
     summary: str
     reason: str
+    waiting_for: str = ""
 
 
 class MonitoringCheck(BaseModel):
-    status: Literal["resolved_satisfied", "resolved_moved_on", "still_frustrated", "debugging_in_progress"]
+    status: Literal[
+        "resolved_satisfied",
+        "resolved_moved_on",
+        "fix_directed_pending_verification",
+        "still_frustrated",
+        "debugging_in_progress",
+    ]
     confidence: float = Field(ge=0.0, le=1.0)
     summary: str
     reason: str
@@ -96,7 +105,15 @@ class IncidentRecord(BaseModel):
     workspace_path: str
     git_root: str
     source: str
-    status: Literal["INVESTIGATING", "MONITORING", "PATCHED", "APPLIED", "NO_CHANGE", "ERROR"]
+    status: Literal[
+        "INVESTIGATING",
+        "MONITORING",
+        "AWAITING_TURN_END",
+        "PATCHED",
+        "APPLIED",
+        "NO_CHANGE",
+        "ERROR",
+    ]
     valence: Literal["negative", "positive"] = "negative"
     trigger_kind: str
     trigger_text: str
@@ -116,6 +133,25 @@ class IncidentRecord(BaseModel):
     patch_id: Optional[str] = None
     created_at: str
     updated_at: str
+
+
+class LocalFileEdit(BaseModel):
+    target_scope: str = "project"
+    target_path: str
+    before_content: str = ""
+    after_content: str = ""
+
+
+class LocalInvestigationReport(BaseModel):
+    status: Literal["APPLIED", "NO_CHANGE", "ERROR"] = "APPLIED"
+    headline: str = ""
+    what_went_wrong_or_right: str = ""
+    root_cause: str = ""
+    change_summary: str = ""
+    agy_conversation_id: str = ""
+    agy_response: str = ""
+    edits: list[LocalFileEdit] = Field(default_factory=list)
+    error: str = ""
 
 
 class DemoStepRequest(BaseModel):

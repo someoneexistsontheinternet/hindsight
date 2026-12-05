@@ -10,8 +10,14 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 
 from app.config import DEEP_MODEL, FAST_MODEL, GCP_LOCATION, GCP_PROJECT
-from app.engine import process_hook_event
-from app.models import DemoStepRequest, HookEventPayload, InstructionFile, TranscriptItem
+from app.engine import process_hook_event, record_local_report
+from app.models import (
+    DemoStepRequest,
+    HookEventPayload,
+    InstructionFile,
+    LocalInvestigationReport,
+    TranscriptItem,
+)
 from app.simulator import SCENARIOS
 from app.store import store
 
@@ -122,6 +128,14 @@ async def get_incident(incident_id: str):
         if p:
             d["patch"] = p.model_dump()
     return d
+
+
+@app.post("/api/incidents/{incident_id}/report")
+async def report_local_investigation(incident_id: str, report: LocalInvestigationReport):
+    res = record_local_report(incident_id, report)
+    if "error" in res:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
 
 
 @app.get("/api/patches")
