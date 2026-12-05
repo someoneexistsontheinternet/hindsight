@@ -208,6 +208,8 @@ async def demo_step(req: DemoStepRequest):
         cwd=req.cwd,
         lastUserInput=req.userMessage,
         terminationReason=req.terminationReason,
+        checkpointContent=req.checkpointContent,
+        monitorCheckInterval=req.monitorCheckInterval,
         transcriptTail=[TranscriptItem.model_validate(t) for t in transcript[-25:]],
         gitDiff=req.gitDiff,
         manifests=req.manifests,
@@ -234,7 +236,7 @@ async def demo_step(req: DemoStepRequest):
     return result
 
 
-ALLOWED_PLUGIN_FILES = {"plugin.json", "hooks.json", "run-hook.sh", "hook.py", "worker.py"}
+ALLOWED_PLUGIN_FILES = {"plugin.json", "hooks.json", "run-hook.sh", "hook.py", "worker.py", "idle_watcher.py"}
 
 
 @app.get("/plugin-files/{filename}")
@@ -261,15 +263,19 @@ PLUGIN_DIR="$HOME/.gemini/config/plugins/hindsight"
 mkdir -p "$PLUGIN_DIR"
 
 echo "Installing Hindsight Antigravity plugin into $PLUGIN_DIR ..."
-for f in plugin.json hooks.json run-hook.sh hook.py worker.py; do
+for f in plugin.json hooks.json run-hook.sh hook.py worker.py idle_watcher.py; do
   curl -fsSL "{base_url}/plugin-files/$f" -o "$PLUGIN_DIR/$f"
 done
-chmod +x "$PLUGIN_DIR/run-hook.sh" "$PLUGIN_DIR/hook.py" "$PLUGIN_DIR/worker.py"
+chmod +x "$PLUGIN_DIR/run-hook.sh" "$PLUGIN_DIR/hook.py" "$PLUGIN_DIR/worker.py" "$PLUGIN_DIR/idle_watcher.py"
 
 cat > "$PLUGIN_DIR/config.json" <<'EOF'
 {{
   "serverUrl": "{base_url}",
-  "autoApply": true
+  "autoApply": true,
+  "monitorCheckInterval": 5,
+  "idleTimeoutSeconds": 600,
+  "minIdleTurns": 3,
+  "investigatorModel": "Gemini 4 Neon (Medium)"
 }}
 EOF
 

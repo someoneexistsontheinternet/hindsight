@@ -5,7 +5,7 @@ import logging
 import uuid
 from typing import Any
 
-from app.config import DEEP_MODEL, FAST_MODEL
+from app.config import DEEP_MODEL, DEFAULT_MONITOR_CHECK_INTERVAL, FAST_MODEL
 from app.gemini import check_monitoring_turn, classify_turn, investigate_incident
 from app.models import (
     HookEventPayload,
@@ -57,8 +57,11 @@ def _apply_cloud_investigation(
     inc: IncidentRecord,
     payload: HookEventPayload,
     from_monitoring: bool,
+    investigation_mode: str = "standard",
 ) -> dict[str, Any]:
-    result = investigate_incident(inc, payload, from_monitoring=from_monitoring)
+    result = investigate_incident(
+        inc, payload, from_monitoring=from_monitoring, investigation_mode=investigation_mode
+    )
     inc.valence = result.valence
     inc.headline = result.headline
     inc.what_went_wrong_or_right = result.what_went_wrong_or_right
@@ -89,7 +92,7 @@ def _apply_cloud_investigation(
             IncidentTimelineEntry(
                 ts=utcnow(),
                 kind="no_change",
-                summary=result.change_summary or "Closed without editing AGENTS.md (no durable lesson)",
+                summary=result.change_summary or "Closed without editing memory files (no durable lesson)",
                 detail=result.root_cause,
             )
         )
@@ -224,12 +227,116 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
     active = store.get_active_incident(conv_id)
     incoming_tail = [t.model_dump() for t in payload.transcriptTail]
     is_local_agy = payload.mode == "local_agy"
+    check_interval = max(1, payload.monitorCheckInterval or DEFAULT_MONITOR_CHECK_INTERVAL)
 
-    # 1. Handle Stop events
+    # 1. CompactionCheckpoint -> 3/2/1 reflection (3 well, 2 unexpected, 1 to improve/save)
+    if payload.hookEventName == "CompactionCheckpoint":
+        inc = IncidentRecord(
+            id=f"inc_{uuid.uuid4().hex[:10]}",
+            conversation_id=conv_id,
+            workspace_path=payload.workspacePath or payload.cwd,
+            git_root=payload.gitRoot,
+            source=payload.source,
+            status="INVESTIGATING",
+            valence="neutral",
+            trigger_kind="COMPACTION_321",
+            trigger_text=f"Compaction checkpoint at step {payload.checkpointStepIdx}",
+            headline="Compaction 3/2/1 Reflection",
+            what_went_wrong_or_right="Conversation compacted; running 3/2/1 reflection (3 good, 2 unexpected, 1 improvement to persist).",
+            fast_model=FAST_MODEL,
+            deep_model="agy-cli (local)" if is_local_agy else DEEP_MODEL,
+            transcript_arc=incoming_tail,
+            timeline=[
+                IncidentTimelineEntry(
+                    ts=utcnow(),
+                    kind="compaction",
+                    summary=f"Detected CHECKPOINT step {payload.checkpointStepIdx} — launching 3/2/1 reflection",
+                    detail=(payload.checkpointContent or "")[:240],
+                )
+            ],
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        store.save_incident(inc)
+        if is_local_agy:
+            return {
+                "action": "investigate_local",
+                "investigation_mode": "compaction_321",
+                "incident": inc.model_dump(),
+                "patch": None,
+            }
+        return _apply_cloud_investigation(
+            inc, payload, from_monitoring=True, investigation_mode="compaction_321"
+        )
+
+    # 2. IdleTimeout (>10 min idle) -> resolve or record unresolved dislike, OR general preference profiling
+    if payload.hookEventName == "IdleTimeout":
+        if active and active.status in ("MONITORING", "AWAITING_TURN_END"):
+            active.transcript_arc = _merge_transcript(active.transcript_arc, incoming_tail)
+            active.status = "INVESTIGATING"
+            active.timeline.append(
+                IncidentTimelineEntry(
+                    ts=utcnow(),
+                    kind="idle_timeout",
+                    summary="Conversation idle timeout reached with open incident — investigating resolution or recording unresolved frustration",
+                    detail="If resolved in later turns, graduate to Project Learnings / User Profile; if still unresolved, log under Unresolved User Frustrations / Open Questions About User.",
+                )
+            )
+            store.save_incident(active)
+            if is_local_agy:
+                return {
+                    "action": "investigate_local",
+                    "investigation_mode": "idle_unresolved_or_resolve",
+                    "incident": active.model_dump(),
+                    "patch": None,
+                }
+            return _apply_cloud_investigation(
+                active, payload, from_monitoring=True, investigation_mode="idle_unresolved_or_resolve"
+            )
+
+        # No active incident -> idle session preference profiling (user profile + project preferences)
+        inc = IncidentRecord(
+            id=f"inc_{uuid.uuid4().hex[:10]}",
+            conversation_id=conv_id,
+            workspace_path=payload.workspacePath or payload.cwd,
+            git_root=payload.gitRoot,
+            source=payload.source,
+            status="INVESTIGATING",
+            valence="neutral",
+            trigger_kind="IDLE_PROFILE",
+            trigger_text="Conversation idle timeout — inferring user & project preferences",
+            headline="Idle Session Preference Reflection",
+            what_went_wrong_or_right="Conversation went idle; reflecting on user profile traits and project preferences.",
+            fast_model=FAST_MODEL,
+            deep_model="agy-cli (local)" if is_local_agy else DEEP_MODEL,
+            transcript_arc=incoming_tail,
+            timeline=[
+                IncidentTimelineEntry(
+                    ts=utcnow(),
+                    kind="idle_profile",
+                    summary="Session idle — launching preference profiling and memory consolidation",
+                    detail="Checking for implicit user preferences, project conventions, and open questions to resolve.",
+                )
+            ],
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        store.save_incident(inc)
+        if is_local_agy:
+            return {
+                "action": "investigate_local",
+                "investigation_mode": "idle_profile",
+                "incident": inc.model_dump(),
+                "patch": None,
+            }
+        return _apply_cloud_investigation(
+            inc, payload, from_monitoring=True, investigation_mode="idle_profile"
+        )
+
+    # 3. Stop events
     if payload.hookEventName == "Stop":
         reason = (payload.terminationReason or "").upper()
 
-        # If we were waiting for the fix turn to finish executing, trigger local agy now!
         if active and active.status == "AWAITING_TURN_END" and reason == "NO_TOOL_CALL":
             active.transcript_arc = _merge_transcript(active.transcript_arc, incoming_tail)
             active.status = "INVESTIGATING"
@@ -243,7 +350,12 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
             )
             store.save_incident(active)
             if is_local_agy:
-                return {"action": "investigate_local", "incident": active.model_dump(), "patch": None}
+                return {
+                    "action": "investigate_local",
+                    "investigation_mode": "resolved_incident",
+                    "incident": active.model_dump(),
+                    "patch": None,
+                }
             return _apply_cloud_investigation(active, payload, from_monitoring=True)
 
         if reason not in ("USER_CANCELED", "ERROR", "MAX_INVOCATIONS"):
@@ -275,8 +387,8 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
             trigger_kind=reason,
             trigger_text=f"Execution interrupted ({reason})",
             headline=f"Mid-run interruption ({reason})",
-            what_went_wrong_or_right=f"Session stopped with {reason}; waiting for user's next turn to learn what went wrong and how it gets resolved.",
-            waiting_for="User's follow-up explanation and eventual working resolution.",
+            what_went_wrong_or_right=f"Session stopped with {reason}; monitoring every {check_interval} turns or until idle.",
+            waiting_for="User's follow-up explanation and eventual resolution (or idle timeout).",
             fast_model=FAST_MODEL,
             deep_model="agy-cli (local)" if is_local_agy else DEEP_MODEL,
             transcript_arc=incoming_tail,
@@ -294,12 +406,12 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
         store.save_incident(inc)
         return {"action": "monitoring", "incident": inc.model_dump(), "patch": None}
 
-    # 2. Handle PreInvocation events (new user turn)
+    # 4. PreInvocation events (new user turn)
     user_text = payload.lastUserInput.strip()
     if not user_text:
         return {"action": "ignored", "reason": "empty lastUserInput"}
 
-    # If a previous turn was AWAITING_TURN_END and Stop never fired, evaluate whether it's still unresolved or ready now
+    # Branch A: Active MONITORING or AWAITING_TURN_END incident
     if active and active.status in ("MONITORING", "AWAITING_TURN_END"):
         active.turns_monitored += 1
         active.transcript_arc = _merge_transcript(active.transcript_arc, incoming_tail)
@@ -308,17 +420,29 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
                 {"step_index": len(active.transcript_arc), "role": "user", "text": user_text}
             )
 
+        # Every N turns check-in (default 5) — skip Vertex call on intermediate turns
+        if active.status == "MONITORING" and (active.turns_monitored % check_interval) != 0:
+            active.timeline.append(
+                IncidentTimelineEntry(
+                    ts=utcnow(),
+                    kind="monitor_buffer",
+                    summary=f"Monitoring turn {active.turns_monitored} (next check-in at turn {((active.turns_monitored // check_interval) + 1) * check_interval} or on idle)",
+                    detail=f'User: "{user_text[:180]}"',
+                )
+            )
+            store.save_incident(active)
+            return {"action": "monitoring", "incident": active.model_dump(), "patch": None}
+
         check = check_monitoring_turn(active, payload)
         active.timeline.append(
             IncidentTimelineEntry(
                 ts=utcnow(),
                 kind="monitor_turn",
-                summary=f"[{check.status}] {check.summary}",
+                summary=f"[check-in @ turn {active.turns_monitored}: {check.status}] {check.summary}",
                 detail=f'User: "{user_text[:180]}" — {check.reason}',
             )
         )
 
-        # User just revealed the concrete fix/preference (agent is about to execute it on this turn)
         if check.status == "fix_directed_pending_verification":
             if is_local_agy:
                 active.status = "AWAITING_TURN_END"
@@ -330,12 +454,10 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
                     "incident": active.model_dump(),
                     "patch": None,
                 }
-            # In simulator/cloud mode, proceed to investigate immediately
             active.status = "INVESTIGATING"
             store.save_incident(active)
             return _apply_cloud_investigation(active, payload, from_monitoring=True)
 
-        # User confirmed satisfaction or moved on cleanly -> investigate full arc right now!
         if check.status in ("resolved_satisfied", "resolved_moved_on"):
             active.status = "INVESTIGATING"
             active.timeline.append(
@@ -354,6 +476,7 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
             if is_local_agy:
                 return {
                     "action": "investigate_local",
+                    "investigation_mode": "resolved_incident",
                     "monitor_check": check.model_dump(),
                     "incident": active.model_dump(),
                     "patch": None,
@@ -367,7 +490,7 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
                 store.save_incident(active)
                 return {"action": "error", "error": str(e), "incident": active.model_dump()}
 
-        # Still frustrated / debugging
+        # Still frustrated / debugging -> keep monitoring for next 5-turn check-in or idle timeout
         active.status = "MONITORING"
         store.save_incident(active)
         return {
@@ -408,7 +531,7 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
         trigger_text=user_text,
         headline=clf.summary,
         what_went_wrong_or_right=clf.reason,
-        waiting_for=clf.waiting_for or "User to reveal preferred fix or confirm resolution.",
+        waiting_for=clf.waiting_for or "User to reveal preferred fix or confirm resolution (checking every 5 turns or on idle).",
         fast_model=FAST_MODEL,
         deep_model="agy-cli (local)" if is_local_agy else DEEP_MODEL,
         transcript_arc=arc,
@@ -424,14 +547,13 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
         updated_at=utcnow(),
     )
 
-    # Unresolved frustration/rant -> stay in MONITORING without running investigator yet!
     if not clf.resolution_present:
         inc.status = "MONITORING"
         inc.timeline.append(
             IncidentTimelineEntry(
                 ts=utcnow(),
                 kind="monitoring",
-                summary="No resolution stated yet — monitoring subsequent turns",
+                summary=f"No resolution stated yet — monitoring (check-in every {check_interval} turns or on idle)",
                 detail=f"Waiting for: {inc.waiting_for}",
             )
         )
@@ -443,10 +565,8 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
             "patch": None,
         }
 
-    # Resolution IS present
     if is_local_agy:
         if clf.valence == "positive":
-            # Positive praise: pattern already happened, run agy investigator immediately
             inc.status = "INVESTIGATING"
             inc.timeline.append(
                 IncidentTimelineEntry(
@@ -459,11 +579,11 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
             store.save_incident(inc)
             return {
                 "action": "investigate_local",
+                "investigation_mode": "resolved_incident",
                 "classification": clf.model_dump(),
                 "incident": inc.model_dump(),
                 "patch": None,
             }
-        # Negative correction with fix stated: wait for this turn's Stop so agy finishes executing the fix first
         inc.status = "AWAITING_TURN_END"
         inc.waiting_for = "Waiting for current turn to finish applying the correction before launching agy investigator."
         inc.timeline.append(
@@ -482,7 +602,6 @@ def process_hook_event(payload: HookEventPayload) -> dict[str, Any]:
             "patch": None,
         }
 
-    # Cloud / simulator mode: run Vertex AI Gemini 4 Neon directly
     inc.timeline.append(
         IncidentTimelineEntry(
             ts=utcnow(),
