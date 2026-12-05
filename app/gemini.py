@@ -28,6 +28,7 @@ FAST_FALLBACKS = ["gemini-3-flash-preview"]
 DEEP_FALLBACKS = ["gemini-4-carbon", "gemini-3-flash-preview"]
 
 _client: genai.Client | None = None
+_cooldown_until: dict[str, float] = {}
 
 
 def get_client() -> genai.Client:
@@ -48,11 +49,17 @@ def _generate_structured(
     temperature: float,
     fallbacks: list[str],
 ) -> tuple[T, str]:
-    """Call Vertex AI Gemini with exponential backoff on 429 and model fallback."""
+    """Call Vertex AI Gemini with fast 429 cooldown failover."""
     models_to_try = [model] + [m for m in fallbacks if m != model]
+    now = time.monotonic()
+    # Deprioritize models currently in a short 429 cooldown so judges never wait on repeated 429s
+    active = [m for m in models_to_try if _cooldown_until.get(m, 0) <= now]
+    cooled = [m for m in models_to_try if _cooldown_until.get(m, 0) > now]
+    ordered = active + cooled
+
     last_err: Exception | None = None
-    for idx, m in enumerate(models_to_try):
-        delays = [0.8, 1.5] if idx == 0 else [0.8]
+    for idx, m in enumerate(ordered):
+        delays = [0.35] if idx == 0 else []
         for attempt in range(len(delays) + 1):
             try:
                 resp = get_client().models.generate_content(
@@ -71,10 +78,11 @@ def _generate_structured(
                 if code in (429, 500, 503):
                     if attempt < len(delays):
                         wait = delays[attempt]
-                        logger.warning("Vertex %s returned %s, retrying in %.1fs...", m, code, wait)
+                        logger.warning("Vertex %s returned %s, retrying in %.2fs...", m, code, wait)
                         time.sleep(wait)
                         continue
-                    logger.warning("Vertex %s exhausted retries (%s), trying fallback...", m, code)
+                    _cooldown_until[m] = time.monotonic() + 30.0
+                    logger.warning("Vertex %s hit %s (cooling 30s), failing over...", m, code)
                     break
                 raise
     assert last_err is not None

@@ -18,8 +18,10 @@ from app.models import (
     LocalInvestigationReport,
     TranscriptItem,
 )
+from app.sandbox import get_or_create_sandbox, handle_sandbox_action, handle_sandbox_chat
 from app.simulator import SCENARIOS
 from app.store import store
+from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("hindsight.api")
@@ -160,6 +162,31 @@ async def ack_patch(patch_id: str, status: str = Query(default="APPLIED")):
     if not patch:
         raise HTTPException(status_code=404, detail="Patch not found")
     return {"patch": patch.model_dump()}
+
+
+class SandboxChatRequest(BaseModel):
+    sandboxId: str
+    message: str
+
+
+class SandboxActionRequest(BaseModel):
+    sandboxId: str
+    action: str
+
+
+@app.get("/api/sandbox/state")
+async def sandbox_state(sandbox_id: str = Query(...)):
+    return {"state": get_or_create_sandbox(sandbox_id)}
+
+
+@app.post("/api/sandbox/chat")
+async def sandbox_chat(req: SandboxChatRequest):
+    return await asyncio.to_thread(handle_sandbox_chat, req.sandboxId, req.message)
+
+
+@app.post("/api/sandbox/action")
+async def sandbox_action(req: SandboxActionRequest):
+    return await asyncio.to_thread(handle_sandbox_action, req.sandboxId, req.action)
 
 
 @app.get("/api/demo/scenarios")
