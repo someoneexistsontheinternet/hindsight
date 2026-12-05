@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hindsight — Self-Healing Agent Memory for Antigravity</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #12161c;
+    --panel-2: #171c24;
+    --border: #252c37;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #7ee787;
+    --amber: #f2cc60;
+    --red: #ff7b72;
+    --blue: #79c0ff;
+    --purple: #d2a8ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 18px;
+    font-family: var(--mono);
+    letter-spacing: -0.02em;
+  }
+  .brand span {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .status-pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--muted);
+  }
+  .pill.live { border-color: #2ea04366; color: var(--accent); }
+  .pill.model { color: var(--blue); }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 12px 24px 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .tab {
+    padding: 9px 16px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    color: var(--muted);
+    font-weight: 500;
+    background: transparent;
+    font-size: 13px;
+  }
+  .tab.active {
+    background: var(--panel);
+    color: var(--text);
+    border-color: var(--border);
+    position: relative;
+    top: 1px;
+  }
+  main {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 20px 24px 60px;
+  }
+  .install-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+  }
+  .install-bar code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--accent);
+    word-break: break-all;
+  }
+  .btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .btn:hover { border-color: #4b5563; background: #1e242e; }
+  .btn.primary {
+    background: #238636;
+    border-color: #2ea043;
+    color: #fff;
+  }
+  .btn.primary:hover { background: #2ea043; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .stat .label { color: var(--muted); font-size: 12px; }
+  .stat .val { font-family: var(--mono); font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .split {
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .card-head {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--panel-2);
+  }
+  .inc-list { max-height: 70vh; overflow-y: auto; }
+  .inc-item {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+  .inc-item:hover { background: #171d26; }
+  .inc-item.selected { background: #1a2230; border-left: 3px solid var(--blue); }
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .b-MONITORING { background: #f2cc6022; color: var(--amber); border: 1px solid #f2cc6055; }
+  .b-INVESTIGATING { background: #79c0ff22; color: var(--blue); border: 1px solid #79c0ff55; }
+  .b-PATCHED, .b-APPLIED { background: #7ee78722; color: var(--accent); border: 1px solid #7ee78755; }
+  .b-NO_CHANGE { background: #8b949e22; color: var(--muted); border: 1px solid #8b949e55; }
+  .b-ERROR { background: #ff7b7222; color: var(--red); border: 1px solid #ff7b7255; }
+  .b-positive { background: #d2a8ff22; color: var(--purple); border: 1px solid #d2a8ff55; }
+  .b-negative { background: #ff7b7222; color: var(--red); border: 1px solid #ff7b7255; }
+  .detail-body { padding: 16px; }
+  .section { margin-bottom: 18px; }
+  .section h3 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-family: var(--mono);
+  }
+  .timeline {
+    border-left: 2px solid var(--border);
+    padding-left: 14px;
+    margin-left: 6px;
+  }
+  .tl-item { margin-bottom: 10px; }
+  .tl-item .ts { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .tl-item .sum { font-weight: 500; }
+  .tl-item .det { font-size: 12.5px; color: var(--muted); }
+  pre.diff, pre.md {
+    background: #090c10;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .diff-add { color: var(--accent); background: #2ea04318; display: block; }
+  .diff-del { color: var(--red); background: #f8514918; display: block; }
+  .diff-hunk { color: var(--blue); display: block; }
+  .empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+  .hidden { display: none !important; }
+  /* Simulator */
+  .sim-grid {
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 960px) { .sim-grid { grid-template-columns: 1fr; } }
+  .scenario-card {
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .scenario-card:hover { background: #171d26; }
+  .scenario-card.active { background: #1a2230; border-left: 3px solid var(--accent); }
+  .step-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    margin-bottom: 8px;
+    background: var(--panel-2);
+  }
+  textarea, input[type="text"], select {
+    width: 100%;
+    background: #090c10;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .log-entry {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: #0e1217;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>hindsight</h1>
+    <span>self-healing, evidence-backed AGENTS.md memory for Antigravity</span>
+  </div>
+  <div class="status-pills">
+    <span class="pill live" id="sse-pill">● live</span>
+    <span class="pill model" id="models-pill">Vertex AI · Gemini 4</span>
+  </div>
+</header>
+
+<div class="tabs">
+  <button class="tab active" data-tab="incidents">Live Incidents &amp; Diffs</button>
+  <button class="tab" data-tab="simulator">Interactive Simulator</button>
+</div>
+
+<main>
+  <div class="install-bar">
+    <div>
+      <span style="color:var(--muted);font-size:12px;margin-right:8px;">Install into Antigravity CLI / App:</span>
+      <code id="install-cmd">curl -fsSL https://.../install.sh | bash</code>
+    </div>
+    <button class="btn" id="copy-install">Copy command</button>
+  </div>
+
+  <!-- TAB 1: LIVE INCIDENTS -->
+  <div id="tab-incidents">
+    <div class="stats-grid">
+      <div class="stat"><div class="label">Total Incidents</div><div class="val" id="st-total">0</div></div>
+      <div class="stat"><div class="label">Monitoring</div><div class="val" style="color:var(--amber)" id="st-mon">0</div></div>
+      <div class="stat"><div class="label">Memory Patched</div><div class="val" style="color:var(--accent)" id="st-pat">0</div></div>
+      <div class="stat"><div class="label">Negative / Positive</div><div class="val" id="st-val">0 / 0</div></div>
+    </div>
+
+    <div class="split">
+      <div class="card">
+        <div class="card-head">
+          <span>Incident Stream</span>
+          <button class="btn" onclick="loadIncidents()">Refresh</button>
+        </div>
+        <div class="inc-list" id="inc-list">
+          <div class="empty">No incidents yet. Trigger one in <code>agy</code> CLI or try the <b>Interactive Simulator</b> tab.</div>
+        </div>
+      </div>
+
+      <div class="card" id="inc-detail">
+        <div class="card-head"><span>Autopsy &amp; AGENTS.md Diff</span></div>
+        <div class="empty">Select an incident on the left to inspect its chat evidence, Gemini 4 reasoning, and Markdown diff.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: INTERACTIVE SIMULATOR -->
+  <div id="tab-simulator" class="hidden">
+    <div class="sim-grid">
+      <div class="card">
+        <div class="card-head"><span>Preset CLI Scenarios</span></div>
+        <div id="scenario-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span id="sim-title">Select a scenario</span>
+          <button class="btn" id="sim-reset-btn">New Session</button>
+        </div>
+        <div class="detail-body">
+          <p id="sim-desc" style="margin-top:0;color:var(--muted);"></p>
+          <div id="sim-steps"></div>
+
+          <div class="section" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+            <h3>Or Send a Custom Turn (Live Vertex AI Gemini 4)</h3>
+            <div style="display:flex;gap:8px;margin-bottom:8px;">
+              <input type="text" id="custom-msg" placeholder='e.g. "wtf stop using pip, use uv run pytest!" or "nice works now!"' />
+              <button class="btn primary" id="custom-send" style="white-space:nowrap;">Send Turn</button>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn" id="custom-cancel">Simulate Ctrl-C (Stop: USER_CANCELED)</button>
+            </div>
+          </div>
+
+          <div class="section">
+            <h3>Live State Transitions &amp; Vertex AI Responses</h3>
+            <div id="sim-log"><div class="empty" style="padding:16px;">Click a step above to run it live against Vertex AI Gemini 4.</div></div>
+          </div>
+
+          <div class="section">
+            <h3>Virtual AGENTS.md (Single Source of Truth)</h3>
+            <pre class="md" id="sim-agents-md">(empty)</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const ORIGIN = window.location.origin;
+document.getElementById("install-cmd").textContent = `curl -fsSL ${ORIGIN}/install.sh | bash`;
+document.getElementById("copy-install").onclick = () => {
+  navigator.clipboard.writeText(document.getElementById("install-cmd").textContent);
+  document.getElementById("copy-install").textContent = "Copied!";
+  setTimeout(() => (document.getElementById("copy-install").textContent = "Copy command"), 1500);
+};
+
+// Tabs
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const target = btn.dataset.tab;
+    document.getElementById("tab-incidents").classList.toggle("hidden", target !== "incidents");
+    document.getElementById("tab-simulator").classList.toggle("hidden", target !== "simulator");
+  };
+});
+
+let incidents = [];
+let selectedId = null;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+}
+
+function renderDiff(diffText) {
+  if (!diffText) return '<span style="color:var(--muted)">(no diff)</span>';
+  return diffText.split("\n").map(line => {
+    if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc(line)}</span>`;
+    if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc(line)}</span>`;
+    if (line.startsWith("@@")) return `<span class="diff-hunk">${esc(line)}</span>`;
+    return `<span>${esc(line)}\n</span>`;
+  }).join("");
+}
+
+function renderIncidents() {
+  const list = document.getElementById("inc-list");
+  if (!incidents.length) {
+    list.innerHTML = '<div class="empty">No incidents yet. Trigger one in <code>agy</code> CLI or try the <b>Interactive Simulator</b> tab.</div>';
+    return;
+  }
+  list.innerHTML = incidents.map(inc => `
+    <div class="inc-item ${inc.id === selectedId ? "selected" : ""}" onclick="selectIncident('${inc.id}')">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px;">
+        <div>
+          <span class="badge b-${inc.status}">${inc.status}</span>
+          <span class="badge b-${inc.valence}">${inc.valence}</span>
+        </div>
+        <span style="font-family:var(--mono);font-size:11px;color:var(--muted);">${esc(inc.source)} · ${esc(inc.conversation_id.slice(0,8))}</span>
+      </div>
+      <div style="font-weight:600;margin-bottom:3px;">${esc(inc.headline || inc.trigger_kind)}</div>
+      <div style="font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(inc.trigger_text)}</div>
+      ${inc.target_path ? `<div style="font-family:var(--mono);font-size:11px;color:var(--blue);margin-top:4px;">→ ${esc(inc.target_path)} (${esc(inc.target_scope)})</div>` : ""}
+    </div>
+  `).join("");
+}
+
+function selectIncident(id) {
+  selectedId = id;
+  renderIncidents();
+  const inc = incidents.find(x => x.id === id);
+  const box = document.getElementById("inc-detail");
+  if (!inc) return;
+
+  const patch = inc.patch;
+  box.innerHTML = `
+    <div class="card-head">
+      <span>${esc(inc.headline || inc.trigger_kind)}</span>
+      <span class="badge b-${inc.status}">${inc.status}</span>
+    </div>
+    <div class="detail-body">
+      <div class="section">
+        <h3>Trigger &amp; Diagnosis</h3>
+        <div style="margin-bottom:6px;"><b>Trigger (${esc(inc.trigger_kind)}):</b> ${esc(inc.trigger_text)}</div>
+        ${inc.what_went_wrong_or_right ? `<div style="margin-bottom:6px;color:var(--text);"><b>Summary:</b> ${esc(inc.what_went_wrong_or_right)}</div>` : ""}
+        ${inc.root_cause ? `<div style="margin-bottom:6px;color:var(--muted);"><b>Root cause:</b> ${esc(inc.root_cause)}</div>` : ""}
+        ${inc.waiting_for && inc.status === "MONITORING" ? `<div style="color:var(--amber);"><b>Monitoring for:</b> ${esc(inc.waiting_for)}</div>` : ""}
+        ${inc.target_path ? `<div style="margin-top:6px;font-family:var(--mono);font-size:12px;color:var(--blue);">Target: ${esc(inc.target_path)} [${esc(inc.target_scope)}] — ${esc(inc.target_rationale)}</div>` : ""}
+      </div>
+
+      <div class="section">
+        <h3>State Machine Timeline</h3>
+        <div class="timeline">
+          ${(inc.timeline || []).map(t => `
+            <div class="tl-item">
+              <div class="ts">${esc(t.ts)} · ${esc(t.kind)}</div>
+              <div class="sum">${esc(t.summary)}</div>
+              ${t.detail ? `<div class="det">${esc(t.detail)}</div>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      </div>
+
+      ${patch ? `
+        <div class="section">
+          <h3>Unified Diff (${esc(patch.target_path)})</h3>
+          <pre class="diff">${renderDiff(patch.unified_diff)}</pre>
+        </div>
+        <div class="section">
+          <h3>Updated ${esc(patch.target_path)}</h3>
+          <pre class="md">${esc(patch.after_content)}</pre>
+        </div>
+      ` : ""}
+
+      <div class="section">
+        <h3>Captured Transcript Arc (${(inc.transcript_arc || []).length} steps)</h3>
+        <pre class="md">${esc((inc.transcript_arc || []).map(t => `[${t.role}] ${t.text}`).join("\n\n"))}</pre>
+      </div>
+    </div>
+  `;
+}
+
+async function loadIncidents() {
+  const res = await fetch("/api/incidents");
+  const data = await res.json();
+  incidents = data.incidents || [];
+  const s = data.stats || {};
+  document.getElementById("st-total").textContent = s.total ?? 0;
+  document.getElementById("st-mon").textContent = s.monitoring ?? 0;
+  document.getElementById("st-pat").textContent = s.patched ?? 0;
+  document.getElementById("st-val").textContent = `${s.negative ?? 0} / ${s.positive ?? 0}`;
+  if (!selectedId && incidents.length) selectedId = incidents[0].id;
+  renderIncidents();
+  if (selectedId) selectIncident(selectedId);
+}
+
+async function loadStats() {
+  const res = await fetch("/api/stats");
+  const d = await res.json();
+  if (d.models) {
+    document.getElementById("models-pill").textContent =
+      `Vertex AI · ${d.models.fast} + ${d.models.deep}`;
+  }
+}
+
+// SSE live updates
+const es = new EventSource("/api/events/stream");
+es.onmessage = () => loadIncidents();
+es.onerror = () => {
+  document.getElementById("sse-pill").textContent = "○ reconnecting";
+  document.getElementById("sse-pill").classList.remove("live");
+};
+es.onopen = () => {
+  document.getElementById("sse-pill").textContent = "● live";
+  document.getElementById("sse-pill").classList.add("live");
+};
+
+// Simulator
+let scenarios = [];
+let activeScenario = null;
+let simConvId = "sim-" + Math.random().toString(36).slice(2, 10);
+
+async function loadScenarios() {
+  const res = await fetch("/api/demo/scenarios");
+  const d = await res.json();
+  scenarios = d.scenarios || [];
+  const el = document.getElementById("scenario-list");
+  el.innerHTML = scenarios.map((sc, idx) => `
+    <div class="scenario-card" data-idx="${idx}" onclick="pickScenario(${idx})">
+      <div style="font-weight:600;margin-bottom:4px;">${esc(sc.title)}</div>
+      <div style="font-size:12px;color:var(--muted);">${esc(sc.description)}</div>
+    </div>
+  `).join("");
+  if (scenarios.length) pickScenario(0);
+}
+
+function pickScenario(idx) {
+  activeScenario = scenarios[idx];
+  simConvId = "sim-" + activeScenario.id.slice(0, 6) + "-" + Math.random().toString(36).slice(2, 6);
+  document.querySelectorAll(".scenario-card").forEach((c, i) => c.classList.toggle("active", i === idx));
+  document.getElementById("sim-title").textContent = activeScenario.title;
+  document.getElementById("sim-desc").textContent = activeScenario.description;
+  document.getElementById("sim-agents-md").textContent = activeScenario.initialAgentsMd;
+  document.getElementById("sim-log").innerHTML = '<div class="empty" style="padding:16px;">Click a step above to run it live against Vertex AI Gemini 4.</div>';
+  document.getElementById("sim-steps").innerHTML = activeScenario.steps.map((st, sIdx) => `
+    <div class="step-row">
+      <div>
+        <div style="font-weight:600;font-size:13px;">${esc(st.label)}</div>
+        <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted);">${esc(st.userMessage || st.toolSummary || st.terminationReason)}</div>
+      </div>
+      <button class="btn primary" onclick="runSimStep(${sIdx}, this)">Run Step</button>
+    </div>
+  `).join("");
+}
+
+document.getElementById("sim-reset-btn").onclick = () => {
+  if (activeScenario) pickScenario(scenarios.indexOf(activeScenario));
+};
+
+async function sendSimRequest(body, label) {
+  const log = document.getElementById("sim-log");
+  if (log.querySelector(".empty")) log.innerHTML = "";
+  const entry = document.createElement("div");
+  entry.className = "log-entry";
+  entry.innerHTML = `<div style="font-weight:600;">${esc(label)}</div><div style="color:var(--blue);font-family:var(--mono);font-size:12px;">Calling Vertex AI Gemini 4...</div>`;
+  log.prepend(entry);
+
+  const res = await fetch("/api/demo/step", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+
+  let html = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+    <b>${esc(label)}</b>
+    <span class="badge b-${(data.incident && data.incident.status) || "NO_CHANGE"}">${esc(data.action)}</span>
+  </div>`;
+
+  if (data.classification) {
+    html += `<div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Classifier: <b>${esc(data.classification.signal)}</b> (${Math.round((data.classification.confidence||0)*100)}%) — ${esc(data.classification.reason)}</div>`;
+  }
+  if (data.monitor_check) {
+    html += `<div style="font-size:12px;color:var(--amber);margin-bottom:4px;">Monitor check: <b>${esc(data.monitor_check.status)}</b> — ${esc(data.monitor_check.reason)}</div>`;
+  }
+  if (data.incident) {
+    if (data.incident.what_went_wrong_or_right) {
+      html += `<div style="font-size:12.5px;margin-bottom:4px;">${esc(data.incident.what_went_wrong_or_right)}</div>`;
+    }
+    if (data.incident.status === "MONITORING" && data.incident.waiting_for) {
+      html += `<div style="font-size:12px;color:var(--amber);">Waiting for: ${esc(data.incident.waiting_for)}</div>`;
+    }
+  }
+  if (data.patch) {
+    html += `<div style="margin-top:8px;font-family:var(--mono);font-size:11.5px;color:var(--accent);">Patched ${esc(data.patch.target_path)} (${esc(data.patch.target_scope)})</div>`;
+    html += `<pre class="diff" style="margin-top:6px;">${renderDiff(data.patch.unified_diff)}</pre>`;
+  }
+  entry.innerHTML = html;
+
+  if (data.virtualFiles) {
+    const firstKey = Object.keys(data.virtualFiles)[0];
+    if (firstKey) {
+      document.getElementById("sim-agents-md").textContent = data.virtualFiles[firstKey].content;
+    }
+  }
+  loadIncidents();
+}
+
+async function runSimStep(sIdx, btn) {
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = "Running...";
+  try {
+    const st = activeScenario.steps[sIdx];
+    await sendSimRequest({
+      conversationId: simConvId,
+      hookEventName: st.hookEventName,
+      userMessage: st.userMessage || "",
+      agentReply: st.agentReply || "",
+      toolSummary: st.toolSummary || "",
+      terminationReason: st.terminationReason || "",
+      gitDiff: st.gitDiff || "",
+      workspacePath: activeScenario.workspacePath,
+      gitRoot: activeScenario.gitRoot,
+      cwd: activeScenario.cwd,
+      manifests: activeScenario.manifests,
+      instructionFiles: [{ path: "AGENTS.md", scope: "project", content: activeScenario.initialAgentsMd }],
+    }, st.label);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+document.getElementById("custom-send").onclick = async () => {
+  const inp = document.getElementById("custom-msg");
+  const msg = inp.value.trim();
+  if (!msg || !activeScenario) return;
+  inp.value = "";
+  await sendSimRequest({
+    conversationId: simConvId,
+    hookEventName: "PreInvocation",
+    userMessage: msg,
+    workspacePath: activeScenario.workspacePath,
+    gitRoot: activeScenario.gitRoot,
+    cwd: activeScenario.cwd,
+    manifests: activeScenario.manifests,
+    instructionFiles: [{ path: "AGENTS.md", scope: "project", content: document.getElementById("sim-agents-md").textContent }],
+  }, `Custom turn: "${msg.slice(0, 60)}"`);
+};
+
+document.getElementById("custom-cancel").onclick = async () => {
+  if (!activeScenario) return;
+  await sendSimRequest({
+    conversationId: simConvId,
+    hookEventName: "Stop",
+    terminationReason: "USER_CANCELED",
+    toolSummary: "run_command: interrupted by user (Ctrl-C)",
+    workspacePath: activeScenario.workspacePath,
+    gitRoot: activeScenario.gitRoot,
+    cwd: activeScenario.cwd,
+    manifests: activeScenario.manifests,
+    instructionFiles: [{ path: "AGENTS.md", scope: "project", content: document.getElementById("sim-agents-md").textContent }],
+  }, "Custom Stop: USER_CANCELED");
+};
+
+loadStats();
+loadIncidents();
+loadScenarios();
+</script>
+</body>
+</html>

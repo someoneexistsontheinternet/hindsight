@@ -1,0 +1,31 @@
+{
+  "hindsight-memory": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./run-hook.sh",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./run-hook.sh",
+        "timeout": 5
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./run-hook.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

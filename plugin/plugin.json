@@ -1,0 +1,11 @@
+{
+  "name": "hindsight",
+  "displayName": "Hindsight Memory",
+  "version": "0.1.0",
+  "description": "Self-healing, evidence-backed AGENTS.md memory: detects user frustration, cancellations, or praise, monitors unresolved snags until fixed, and curates detailed rules via Vertex AI Gemini 4.",
+  "suggestedPrompts": [
+    "Show me what Hindsight has learned in AGENTS.md so far",
+    "Review recent Hindsight memory updates in this workspace",
+    "Check my global ~/.gemini/config/AGENTS.md preferences"
+  ]
+}
