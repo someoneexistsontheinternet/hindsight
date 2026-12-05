@@ -156,15 +156,17 @@ def _spawn_worker(payload: dict) -> None:
     )
 
 
-def _check_new_checkpoint(payload: dict) -> None:
-    """Detect any new compaction CHECKPOINT step written to transcript.jsonl."""
+def _check_new_checkpoint(payload: dict) -> bool:
+    """Detect any new compaction CHECKPOINT step written to transcript.jsonl.
+    Returns True if a CompactionCheckpoint worker was spawned.
+    """
     tp = payload.get("transcriptPath") or ""
     conv_id = payload.get("conversationId") or "unknown"
     if not tp:
-        return
+        return False
     p = Path(tp)
     if not p.is_file():
-        return
+        return False
     try:
         # Read tail efficiently (checkpoints are near the end of the file)
         size = p.stat().st_size
@@ -188,7 +190,7 @@ def _check_new_checkpoint(payload: dict) -> None:
                     latest_idx = idx
                     latest_content = str(obj.get("content", ""))
         if latest_idx < 0:
-            return
+            return False
 
         cp_file = PLUGIN_DATA / "seen_checkpoints.json"
         seen_cp = _read_json(cp_file, {})
@@ -203,8 +205,10 @@ def _check_new_checkpoint(payload: dict) -> None:
             cp_payload["checkpointStepIdx"] = latest_idx
             cp_payload["checkpointContent"] = latest_content[:12000]
             _spawn_worker(cp_payload)
+            return True
     except Exception:
         pass
+    return False
 
 
 def _mark_turn_state(conv_id: str, turn_active: bool) -> None:
@@ -264,10 +268,22 @@ def main() -> None:
         print("{}")
         return
 
-    # 2. Stop: check for compaction checkpoint, mark turn idle, catch USER_CANCELED/ERROR, or awaited turn end
+    # 2. Stop: check for compaction checkpoint (or explicit /compact), mark turn idle, catch USER_CANCELED/ERROR, or awaited turn end
     if event == "Stop":
         _mark_turn_state(conv_id, False)
-        _check_new_checkpoint(payload)
+        spawned_cp = _check_new_checkpoint(payload)
+        pc_file = PLUGIN_DATA / "pending_compact.json"
+        pending_cp = _read_json(pc_file, {})
+        if conv_id in pending_cp:
+            pending_cp.pop(conv_id, None)
+            _write_json(pc_file, pending_cp)
+            if not spawned_cp:
+                cp_payload = dict(payload)
+                cp_payload["hookEventName"] = "CompactionCheckpoint"
+                cp_payload["checkpointStepIdx"] = int(payload.get("stepIdx", 0) or 0)
+                _spawn_worker(cp_payload)
+                print("{}")
+                return
         reason = str(payload.get("terminationReason", "")).upper()
         awaiting = _read_json(PLUGIN_DATA / "awaiting_convs.json", {})
         if reason in ("USER_CANCELED", "ERROR", "MAX_INVOCATIONS"):
@@ -314,7 +330,14 @@ def main() -> None:
                 if len(seen) > 200:
                     seen = dict(list(seen.items())[-100:])
                 _write_json(seen_file, seen)
-                _spawn_worker(payload)
+                # Explicit /compact command: wait for Stop so compaction summary is written, then run 3/2/1
+                if user_input.startswith("/compact"):
+                    pc_file = PLUGIN_DATA / "pending_compact.json"
+                    pending_cp = _read_json(pc_file, {})
+                    pending_cp[conv_id] = True
+                    _write_json(pc_file, pending_cp)
+                else:
+                    _spawn_worker(payload)
 
         print(json.dumps(out))
         return
